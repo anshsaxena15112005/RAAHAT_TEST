@@ -9,6 +9,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
     <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght@100..700&display=swap" rel="stylesheet" />
 
+    <link rel="stylesheet" href="/static/ui.css" />
     <style>
         :root {
             --bg-image: url('https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&q=80&w=2070');
@@ -124,8 +125,8 @@
     <input type="file" id="avatarInput" class="hidden" accept="image/*" onchange="saveAvatar(event)">
 
     <main class="flex h-full w-full gap-5 max-w-[1500px] mx-auto relative z-10">
-        <aside class="w-1/4 flex flex-col gap-5 h-full">
-            <section class="glass-panel flex-grow p-7 flex flex-col justify-between overflow-hidden">
+        <aside class="w-1/4 flex flex-col gap-5 h-full reveal-text reveal-delay-1">
+            <section class="glass-panel spotlight-card tilt-element flex-grow p-7 flex flex-col justify-between overflow-hidden">
                 <div class="pt-2 text-center sm:text-left">
                     <img src="/static/images/raahat_light-removebg-preview.png" alt="RAAHAT Logo" 
                          class="w-16 h-16 mb-4 object-contain mx-auto sm:mx-0 drop-shadow-lg">
@@ -150,8 +151,8 @@
             </section>
         </aside>
 
-        <section class="flex-1 flex flex-col gap-5 h-full">
-            <div class="inner-glass h-[23%] p-7 flex flex-col justify-between relative overflow-hidden">
+        <section class="flex-1 flex flex-col gap-5 h-full reveal-text reveal-delay-2">
+            <div class="inner-glass spotlight-card h-[23%] p-7 flex flex-col justify-between relative overflow-hidden">
                 <nav class="flex items-center justify-between relative z-10">
                     <div class="flex items-center inner-glass p-1 gap-1">
                         <button class="px-5 py-1.5 rounded-full bg-white/10 text-xs font-medium">Chat</button>
@@ -162,7 +163,7 @@
                         <button id="theme-toggle" class="w-10 h-10 rounded-full inner-glass flex items-center justify-center hover:bg-white/10 transition-colors">
                             <span class="material-symbols-outlined text-xl">light_mode</span>
                         </button>
-                        <button id="logout-btn" class="px-4 h-10 rounded-full inner-glass flex items-center justify-center gap-2 hover:bg-red-500/10 hover:text-red-500 transition-all">
+                        <button id="logout-btn" class="px-4 h-10 rounded-full inner-glass flex items-center justify-center gap-2 hover:bg-red-500/10 hover:text-red-500 transition-all cursor-pointer">
                             <span class="material-symbols-outlined text-sm">logout</span>
                             <span class="text-xs font-bold uppercase tracking-widest hidden sm:block">Logout</span>
                         </button>
@@ -174,7 +175,7 @@
                 </div>
             </div>
 
-            <div class="glass-panel flex-1 p-7 flex flex-col overflow-hidden">
+            <div class="glass-panel spotlight-card flex-1 p-7 flex flex-col overflow-hidden">
                 <div class="flex-1 overflow-y-auto pr-3 space-y-5 flex flex-col" id="chat-messages"></div>
 
                 <div class="mt-5 pt-5 border-t border-white/5">
@@ -188,8 +189,8 @@
             </div>
         </section>
 
-        <aside class="w-1/4 flex flex-col gap-5 h-full">
-            <section class="inner-glass p-5 h-[40%] flex flex-col">
+        <aside class="w-1/4 flex flex-col gap-5 h-full reveal-text reveal-delay-3">
+            <section class="inner-glass spotlight-card p-5 h-[40%] flex flex-col">
                 <h3 class="text-[10px] uppercase tracking-widest text-[var(--text-muted)] mb-3">Knowledge</h3>
                 <div class="space-y-2 overflow-y-auto pr-1">
                     <div class="inner-glass p-3 border-white/5 hover:bg-white/5 cursor-pointer transition-colors">
@@ -199,7 +200,7 @@
                 </div>
             </section>
             
-            <section class="glass-panel p-6 bg-gradient-to-br from-orange-500/10 to-transparent flex flex-col justify-between">
+            <section class="glass-panel spotlight-card tilt-element p-6 bg-gradient-to-br from-orange-500/10 to-transparent flex flex-col justify-between">
                 <div>
                     <h3 class="text-[10px] uppercase font-bold mb-3 tracking-widest text-orange-600">SOS Help</h3>
                     <p class="text-2xl font-bold tracking-tight">14416</p>
@@ -213,25 +214,50 @@
         </aside>
     </main>
 
+    <script src="/static/ui.js"></script>
     <script>
+        // --- 0. HANDLE GOOGLE OAUTH REDIRECT (params → localStorage) ---
+        // The Google OAuth callback sends: /dashboard?user_id=...&username=...
+        // We persist them into localStorage so the rest of the page works the same
+        // regardless of whether the user signed in via Google or email/OTP.
+        (() => {
+            const params = new URLSearchParams(window.location.search);
+            const paramUserId = params.get("user_id");
+            const paramUsername = params.get("username");
+            if (paramUserId) {
+                localStorage.setItem("user_id", String(paramUserId));
+                localStorage.setItem("username", paramUsername || paramUserId);
+                // Clean the URL so user_id isn't visible in the address bar
+                window.history.replaceState({}, document.title, "/dashboard");
+            }
+        })();
+
         const userId = localStorage.getItem("user_id");
-        const username = localStorage.getItem("username") || "Ansh"; // Personalized default
+        const username = localStorage.getItem("username") || "Traveler";
         const chatContainer = document.getElementById('chat-messages');
         const chatInput = document.getElementById('user-input');
         const sendBtn = document.getElementById('send-btn');
         let isLoading = false;
 
-        if (!userId) { window.location.href = "/"; }
+        if (!userId || userId === "null" || userId === "undefined") {
+            console.error("No valid user_id in localStorage — redirecting to login.");
+            window.location.href = "/login";
+        }
 
         // --- 1. PARALLAX EFFECT ---
+        let globalMouseX = window.innerWidth / 2;
+        let globalMouseY = window.innerHeight / 2;
+
         document.addEventListener('mousemove', (e) => {
+            globalMouseX = e.clientX;
+            globalMouseY = e.clientY;
             const bg = document.getElementById('parallax-bg');
             const x = (window.innerWidth / 2 - e.pageX) / 50;
             const y = (window.innerHeight / 2 - e.pageY) / 50;
             bg.style.transform = `scale(1.1) translate(${x}px, ${y}px)`;
         });
 
-        // --- 2. FLOATING PARTICLES (CANVAS) ---
+        // --- 2. ADVANCED ZEN PARTICLES (CANVAS) ---
         const canvas = document.getElementById('particleCanvas');
         const ctx = canvas.getContext('2d');
         let particles = [];
@@ -246,23 +272,51 @@
             constructor() {
                 this.x = Math.random() * canvas.width;
                 this.y = Math.random() * canvas.height;
-                this.size = Math.random() * 1.5 + 0.5;
-                this.speedY = Math.random() * -0.4 - 0.1;
-                this.opacity = Math.random() * 0.5 + 0.1;
+                this.size = Math.random() * 2 + 0.5;
+                this.baseX = this.x;
+                this.baseY = this.y;
+                this.density = (Math.random() * 30) + 1;
+                this.opacity = Math.random() * 0.6 + 0.1;
             }
             update() {
-                this.y += this.speedY;
-                if (this.y < -10) this.y = canvas.height + 10;
+                let dx = globalMouseX - this.x;
+                let dy = globalMouseY - this.y;
+                let distance = Math.sqrt(dx * dx + dy * dy);
+                let forceDirectionX = dx / distance;
+                let forceDirectionY = dy / distance;
+                let maxDistance = 150;
+                let force = (maxDistance - distance) / maxDistance;
+                let directionX = forceDirectionX * force * this.density;
+                let directionY = forceDirectionY * force * this.density;
+                
+                if (distance < maxDistance) {
+                    this.x -= directionX;
+                    this.y -= directionY;
+                } else {
+                    if (this.x !== this.baseX) {
+                        let dx = this.x - this.baseX;
+                        this.x -= dx / 50;
+                    }
+                    if (this.y !== this.baseY) {
+                        let dy = this.y - this.baseY;
+                        this.y -= dy / 50;
+                    }
+                }
+                
+                // Slow drift upwards
+                this.baseY -= 0.3;
+                if (this.baseY < -10) this.baseY = canvas.height + 10;
             }
             draw() {
                 ctx.fillStyle = `rgba(255, 255, 255, ${this.opacity})`;
                 ctx.beginPath();
                 ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.closePath();
                 ctx.fill();
             }
         }
 
-        for (let i = 0; i < 60; i++) particles.push(new Particle());
+        for (let i = 0; i < 80; i++) particles.push(new Particle());
 
         function animate() {
             ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -301,7 +355,7 @@
         }
 
         document.getElementById('theme-toggle').addEventListener('click', () => document.documentElement.classList.toggle('light-mode'));
-        document.getElementById('logout-btn').addEventListener('click', () => { localStorage.clear(); window.location.href = "/"; });
+        document.getElementById('logout-btn').addEventListener('click', () => { localStorage.clear(); window.location.href = "/login"; });
         
         function updateTimeGreeting() {
             const hour = new Date().getHours();
@@ -343,7 +397,7 @@
 
         async function loadHistory() {
             try {
-                const res = await fetch(`http://127.0.0.1:8000/api/history?user_id=${userId}`);
+                const res = await fetch(`/api/history?user_id=${userId}`);
                 if (res.ok) {
                     const data = await res.json();
                     if (data && Array.isArray(data.history)) {
@@ -368,7 +422,7 @@
             chatContainer.scrollTop = chatContainer.scrollHeight;
 
             try {
-                const response = await fetch('http://127.0.0.1:8000/api/chat', {
+                const response = await fetch('/api/chat', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ user_id: userId, message: text })

@@ -1,7 +1,7 @@
 import os
 import sys
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -17,7 +17,7 @@ if BASE_DIR not in sys.path:
 # -------------------- CORE IMPORTS --------------------
 from app.core import memory, brain, knowledge, security
 from app.core.security import verify_email_real
-from app.core.google_auth import get_google_auth_url, handle_google_callback
+from app.core.google_auth import get_google_auth_url
 
 # -------------------- APP INITIALIZATION --------------------
 app = FastAPI(title="RAAHAT API")
@@ -55,6 +55,9 @@ class SyncUserRequest(BaseModel):
 
 # -------------------- UI ROUTING (FRONTEND) --------------------
 
+def no_cache_html(content: str) -> HTMLResponse:
+    return HTMLResponse(content=content, headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"})
+
 @app.get("/", response_class=HTMLResponse)
 async def serve_root():
     """The main entry point: Serves the Landing Page."""
@@ -67,7 +70,7 @@ async def serve_landing():
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="landing.html not found in static folder")
     with open(file_path, "r", encoding="utf-8") as file:
-        return HTMLResponse(content=file.read())
+        return no_cache_html(file.read())
 
 @app.get("/login", response_class=HTMLResponse)
 async def serve_login():
@@ -76,7 +79,7 @@ async def serve_login():
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="index.html not found")
     with open(file_path, "r", encoding="utf-8") as file:
-        return HTMLResponse(content=file.read())
+        return no_cache_html(file.read())
 
 @app.get("/dashboard", response_class=HTMLResponse)
 async def serve_dashboard():
@@ -85,7 +88,7 @@ async def serve_dashboard():
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="dashboard.html not found")
     with open(file_path, "r", encoding="utf-8") as file:
-        return HTMLResponse(content=file.read())
+        return no_cache_html(file.read())
 
 @app.get("/verify", response_class=HTMLResponse)
 async def serve_verify():
@@ -94,7 +97,7 @@ async def serve_verify():
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="verify.html not found")
     with open(file_path, "r", encoding="utf-8") as file:
-        return HTMLResponse(content=file.read())
+        return no_cache_html(file.read())
 
 # -------------------- GOOGLE AUTH ENDPOINTS --------------------
 
@@ -113,23 +116,26 @@ async def sync_user(request: SyncUserRequest):
 @app.get("/api/auth/google")
 async def login_google():
     try:
-        url = get_google_auth_url(redirect_to="http://127.0.0.1:8000/dashboard")
+        # Redirect to /auth/callback so the browser can handle PKCE code exchange
+        url = get_google_auth_url(redirect_to="http://127.0.0.1:8000/auth/callback")
         return {"url": url}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-@app.get("/auth/callback")
+@app.get("/auth/callback", response_class=HTMLResponse)
 async def auth_callback():
-    try:
-        user = handle_google_callback()
-        if not user:
-            raise HTTPException(status_code=400, detail="Auth failed")
-        email = user.email
-        existing_user = memory.get_user_by_email(email)
-        user_id = existing_user["id"] if existing_user else memory.create_user(email, "google_oauth_user", is_verified=True)
-        return RedirectResponse(url=f"/dashboard?user_id={user_id}&username={email}")
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    """
+    Serves the frontend callback page.
+    Supabase uses PKCE — the browser holds the code_verifier, so the token
+    exchange MUST happen client-side via the Supabase JS SDK.
+    callback.html handles the exchange, syncs with /api/sync-user, then
+    redirects to /dashboard.
+    """
+    file_path = os.path.join(STATIC_DIR, "callback.html")
+    if not os.path.exists(file_path):
+        raise HTTPException(status_code=404, detail="callback.html not found")
+    with open(file_path, "r", encoding="utf-8") as f:
+        return HTMLResponse(content=f.read())
 
 # -------------------- TRADITIONAL AUTH API --------------------
 
@@ -155,16 +161,27 @@ async def signup(request: AuthRequest):
 
 @app.post("/api/verify-otp")
 async def verify_otp(request: VerifyRequest):
-    try:
-        res = memory.supabase.auth.verify_otp({"email": request.email, "token": request.token, "type": "signup"})
-        if res.user:
-            memory.supabase.table("users").update({"is_verified": True}).eq("username", request.email).execute()
-            user_rec = memory.get_user_by_email(request.email)
-            user_id = user_rec["id"] if user_rec else memory.create_user(request.email, "otp_user", is_verified=True)
-            return {"user_id": user_id, "username": request.email}
-        raise HTTPException(status_code=400, detail="Invalid OTP code")
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    res = None
+    # Try "email" type first (used by sign_in_with_otp / magic-link flow for existing & returning users)
+    for otp_type in ["email", "signup"]:
+        try:
+            res = memory.supabase.auth.verify_otp({
+                "email": request.email,
+                "token": request.token,
+                "type": otp_type
+            })
+            if res.user:
+                break  # Verification succeeded
+        except Exception:
+            continue  # Try the next type
+
+    if res and res.user:
+        memory.supabase.table("users").update({"is_verified": True}).eq("username", request.email).execute()
+        user_rec = memory.get_user_by_email(request.email)
+        user_id = user_rec["id"] if user_rec else memory.create_user(request.email, "otp_user", is_verified=True)
+        return {"user_id": user_id, "username": request.email}
+
+    raise HTTPException(status_code=400, detail="Invalid or expired OTP code. Please request a new one.")
 
 @app.post("/api/login")
 async def login(request: AuthRequest):
